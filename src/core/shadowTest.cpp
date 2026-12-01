@@ -1,7 +1,6 @@
-#include <opencv2/opencv.hpp>
+﻿#include <opencv2/opencv.hpp>
 #include "third_party/Doxa/Doxa/Sauvola.hpp"
 
-// GUI에서 직접 호출할 통합 함수: 조명/그림자 평탄화 + Doxa Sauvola 이진화
 cv::Mat removeShadowAndBinarize(const cv::Mat& input)
 {
     if (input.empty())
@@ -18,16 +17,22 @@ cv::Mat removeShadowAndBinarize(const cv::Mat& input)
         return {};
     }
 
-    // 배경 평탄화 (그림자 제거)
-    constexpr int bgKernel = 51;
-    cv::Mat background;
-    cv::Mat flattened;
-    cv::medianBlur(gray, background, bgKernel);
-    cv::divide(gray, background, flattened, 255.0);
+    // 1. 미세 종이 질감/주름 노이즈 완화 (글씨 윤곽은 보존)
+    cv::Mat smoothGray;
+    cv::GaussianBlur(gray, smoothGray, cv::Size(3, 3), 0);
+
+    // 2. 광역 배경 평탄화: 축소 후 큰 커널로 그림자/조명만 추출해 원본에서 나누기
+    cv::Mat smallGray, smallBg, background, flattened;
+    cv::resize(smoothGray, smallGray, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+    cv::medianBlur(smallGray, smallBg, 31); // 원본 기준 약 125x125 커널 효과
+    cv::resize(smallBg, background, gray.size(), 0, 0, cv::INTER_LINEAR);
+
+    cv::divide(smoothGray, background, flattened, 255.0);
 
     if (!flattened.isContinuous())
         flattened = flattened.clone();
 
+    // 3. Doxa Sauvola 이진화 (주름/배경 노이즈 억제를 위해 window=151, k=0.20 적용)
     const Doxa::Image source = Doxa::Image::Reference(
         flattened.cols,
         flattened.rows,
@@ -35,8 +40,8 @@ cv::Mat removeShadowAndBinarize(const cv::Mat& input)
     );
 
     const Doxa::Parameters parameters({
-        { "window", 111 },
-        { "k", 0.07 }
+        { "window", 101 },
+        { "k", 0.14 }
     });
 
     const Doxa::Image binary = Doxa::Sauvola::ToBinaryImage(source, parameters);

@@ -1,4 +1,5 @@
-#include <opencv2/opencv.hpp>
+﻿#include <opencv2/opencv.hpp>
+#include <opencv2/geometry.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -6,11 +7,9 @@
 #include <vector>
 
 namespace {
-    constexpr double MIN_AREA_RATIO = 0.10;
-    constexpr double APPROX_RATIO = 0.02;
-    constexpr double RETRY_APPROX_RATIO = 0.03;
-    constexpr double CANNY_LOW = 50;
-    constexpr double CANNY_HIGH = 150;
+    constexpr double MIN_AREA_RATIO = 0.08;
+    constexpr double CANNY_LOW = 25.0;
+    constexpr double CANNY_HIGH = 85.0;
 
     std::array<cv::Point2f, 4> orderPoints(const std::vector<cv::Point>& points)
     {
@@ -49,7 +48,7 @@ namespace {
 
         const auto candidate = orderPoints(polygon);
         for (int i = 0; i < 4; ++i) {
-            if (cv::norm(candidate[i] - candidate[(i + 1) % 4]) < 20)
+            if (cv::norm(candidate[i] - candidate[(i + 1) % 4]) < 30)
                 return false;
         }
 
@@ -65,19 +64,21 @@ namespace {
         cv::Mat gray;
         cv::cvtColor(input, gray, cv::COLOR_BGR2GRAY);
 
-        const double scale = std::min(1.0, 1000.0 / std::max(input.cols, input.rows));
+        const double scale = std::min(1.0, 800.0 / std::max(input.cols, input.rows));
         cv::Mat smallGray, blurred, edges;
         cv::resize(gray, smallGray, cv::Size(), scale, scale, cv::INTER_AREA);
 
-        cv::GaussianBlur(smallGray, blurred, cv::Size(5, 5), 0);
+        // 종이 주름과 나무 결 노이즈를 줄이기 위해 블러 강도 상향
+        cv::medianBlur(smallGray, blurred, 7);
         cv::Canny(blurred, edges, CANNY_LOW, CANNY_HIGH);
 
-        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5));
+        // 끊어진 외곽선을 강하게 연결
+        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(9, 9));
         cv::morphologyEx(edges, edges, cv::MORPH_CLOSE, kernel);
 
         cv::resize(edges, edges, input.size(), 0, 0, cv::INTER_NEAREST);
         std::vector<std::vector<cv::Point>> contours;
-        cv::findContours(edges.clone(), contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
+        cv::findContours(edges.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
         std::sort(contours.begin(), contours.end(),
             [](const auto& a, const auto& b) {
@@ -85,27 +86,24 @@ namespace {
             });
 
         const double minArea = static_cast<double>(input.total()) * MIN_AREA_RATIO;
-        std::vector<std::size_t> retryIndices;
-        std::vector<cv::Point> polygon;
+        const std::array<double, 5> epsilons = { 0.02, 0.03, 0.04, 0.05, 0.06 };
 
-        for (std::size_t i = 0; i < contours.size(); ++i) {
-            const auto& contour = contours[i];
+        for (const auto& contour : contours) {
             if (cv::contourArea(contour) < minArea)
                 break;
 
-            cv::approxPolyDP(contour, polygon, APPROX_RATIO * cv::arcLength(contour, true), true);
-            if (getValidCorners(polygon, corners))
-                return true;
+            // 구겨진 종이의 안쪽 굴곡을 펴주기 위해 볼록 껍질(Convex Hull) 먼저 적용
+            std::vector<cv::Point> hull;
+            cv::convexHull(contour, hull);
 
-            if (polygon.size() > 4)
-                retryIndices.push_back(i);
-        }
+            const double peri = cv::arcLength(hull, true);
+            std::vector<cv::Point> polygon;
 
-        for (const auto i : retryIndices) {
-            const auto& contour = contours[i];
-            cv::approxPolyDP(contour, polygon, RETRY_APPROX_RATIO * cv::arcLength(contour, true), true);
-            if (getValidCorners(polygon, corners))
-                return true;
+            for (double eps : epsilons) {
+                cv::approxPolyDP(hull, polygon, eps * peri, true);
+                if (getValidCorners(polygon, corners))
+                    return true;
+            }
         }
 
         return false;
@@ -141,7 +139,6 @@ namespace {
     }
 }
 
-// GUI에서 직접 호출할 통합 함수: 문서 영역 검출 후 반듯하게 펴서 반환
 cv::Mat detectDocument(const cv::Mat& input)
 {
     if (input.empty())
@@ -154,6 +151,5 @@ cv::Mat detectDocument(const cv::Mat& input)
             return corrected;
     }
 
-    // 문서 외곽선을 못 찾은 경우(꽉 찬 문서 촬영 등) 원본을 그대로 반환해 다음 단계로 넘김
     return input.clone();
 }

@@ -12,17 +12,14 @@ qt_add_executable(DocumentScanner
     src/ui/mainwindow.cpp
     src/ui/mainwindow.h
     src/ui/mainwindow.ui
+    src/core/detectDocument.cpp
+    src/core/shadowTest.cpp
     resources/fonts.qrc
-
-    # 👇 팀원들이 core 파일(.h/.cpp) 생성하면 아래 주석(#)을 풀어서 등록
-    # src/core/detector.h
-    # src/core/detector.cpp
-    # src/core/enhancer.h
-    # src/core/enhancer.cpp
 )
 
 # 폴더가 나뉘어도 #include "mainwindow.h", #include "detector.h" 처럼 짧게 부를 수 있게 설정
 target_include_directories(DocumentScanner PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
